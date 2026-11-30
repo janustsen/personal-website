@@ -14,6 +14,6 @@ Janus's static personal site, served by Cloudflare Pages from `dist/`. Brief: BR
 
 ## Shipping
 
-- Open a pull request. It merges only on a founder's explicit word for that PR; never enable auto-merge.
+- Open a pull request. Capy agents merge only on a founder's explicit word for that PR and never enable auto-merge. A founder's own firstmate keeps the merge policy he set for it.
 - Done means proven: drive the change through the verify skill above, diff against a real reference where one exists, and check it live after deploy. Green CI is not done. Full rules: the dev-flow and verify-by-proof skills in cadelen/agent-skills.
 - Held for a founder's word: DB migrations, sign-in or security changes, payments, anything destructive, and any contact with people outside the founders.
