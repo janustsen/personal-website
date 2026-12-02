@@ -1,13 +1,15 @@
 # janustsen.com
 
-Janus's static personal site, served by Cloudflare Pages from `dist/`. Brief: BRIEF.md.
+Janus's personal website: a static, single-column homepage.
 
-## Run and test
+## Vision
 
-- `npm ci` installs the one dev dependency used by the verification script.
-- `npm test` drives both pages in a real browser; `npm run lint` checks syntax and stale asset stamps.
-- After editing the stylesheet, scripts or drawings, run `npm run stamp` and commit the updated HTML.
+A professional portfolio spanning business judgment, product craft and AI execution, with a small personal layer. Usability comes before spectacle; the look follows alexanderobenauer.com.
 
-## Prove a change
+## Where to look
 
-- `.agents/skills/verify-janus-site` on phone and desktop widths. The live site is the final proof.
+- BRIEF.md: the approved direction. README.md: design, sources and how it runs.
+- `.agents/skills/verify-janus-site/`: proves it on phone and desktop.
+- Shared Cadelen rules: `AGENTS.shared.md` in cadelen/agent-skills.
+
+Change this file only when Janus explicitly asks for a correction to become a rule.
