@@ -359,7 +359,7 @@ async function railChecks(context, name, pinned, animated) {
       await page.evaluate(sel => { const sp = document.querySelector(sel); scrollTo(0, scrollY + sp.getBoundingClientRect().top - 0.9 * innerHeight); }, sel);
       let wasPinned = false, released = null;
       for (let k = 0; k < 80 && !released; k++) {
-        await page.waitForTimeout(60);
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
         const r = await page.evaluate(sel => {
           const sp = document.querySelector(sel), f = sp.querySelector('.art'), pin = parseFloat(getComputedStyle(f).top);
           const blocks = [...sp.querySelectorAll('.entries > *')].filter(el => el.getClientRects().length), last = blocks[blocks.length - 1].getBoundingClientRect();
@@ -509,7 +509,8 @@ async function homeChecks(scenario) {
       await page.evaluate(top => scrollTo(0, top), y);
       await page.waitForTimeout(40);
     }
-    await page.waitForTimeout(900);
+    if (name === 'no-js') await page.waitForTimeout(100);
+    else await page.waitForFunction(() => [...document.querySelectorAll('.reveal')].every(el => el.closest('[hidden]') || getComputedStyle(el).opacity === '1'), null, { timeout: 2500 });
     assert.equal(await page.locator('.reveal').evaluateAll(els => els.filter(el => !el.closest('[hidden]') && getComputedStyle(el).opacity !== '1').length), 0, 'Everything is visible after scrolling');
     // Masthead mark: the line portrait (no photo anywhere), drawn in once on load with motion, whole without it.
     await portraitOnly(page);
@@ -559,7 +560,7 @@ async function homeChecks(scenario) {
     assert.equal(await page.locator('.spine:visible').count(), 28, 'Eight read books and the 20 suggested reads are on the shelf');
     assert.equal(await page.locator('#books img, #books .art').count(), 0, 'Books has no side drawing');
     await page.evaluate(() => document.getElementById('books').scrollIntoView({ behavior: 'instant' }));
-    await page.waitForTimeout(900);
+    if (name !== 'no-js') await page.waitForFunction(() => [...document.querySelectorAll('#books .reveal')].every(el => getComputedStyle(el).opacity === '1'), null, { timeout: 2000 });
     await capture(page, `${name}-books-shelf.png`);
     // A lived-in shelf: books leaning on a neighbour, two flat stacks, a bookend and drawn props.
     const shelves = await page.locator('.shelf-row').evaluateAll(rows => rows.map(row => ({ stack: row.querySelectorAll('.stack .spine.flat').length, lean: row.querySelectorAll('.spine.lean, .spine.lean-right').length, face: row.querySelectorAll('.spine.face').length })));
@@ -569,20 +570,30 @@ async function homeChecks(scenario) {
     const ids = await page.locator('.spine:visible').evaluateAll(els => els.map(el => el.getAttribute('popovertarget').slice(5)));
     assert.equal(ids.length, 28);
     const books = [...ids.entries()];
-    if (ci && name !== 'no-js') {
-      // Each tab has its own open popover and keyboard focus. Exercise both close methods
-      // in each tab while the other tab's real cover animation runs.
+    // Split the 28 books across parallel tabs: 3 tabs for no-js (each popover waits 2s for CSS cover-ink),
+    // 2 tabs for scripted scenarios (each tab owns its own popover and keyboard focus).
+    const tabCount = name === 'no-js' ? 3 : 2;
+    const chunk = Math.ceil(books.length / tabCount);
+    const extraContexts = [];
+    const bookTabs = [page];
+    for (let t = 1; t < tabCount; t++) {
       const shelfContext = await browser.newContext(options);
       await shelfContext.addInitScript(skipIntro);
-      const otherShelf = await shelfContext.newPage();
-      watchErrors(otherShelf);
-      await otherShelf.goto(new URL('#books', base).href);
-      const middle = Math.ceil(books.length / 2);
-      await Promise.all([bookChecks(page, name, animated, books.slice(0, middle)),
-        bookChecks(otherShelf, name, animated, books.slice(middle))]);
-      await shelfContext.close();
-    } else {
-      await bookChecks(page, name, animated, books);
+      const tab = await shelfContext.newPage();
+      watchErrors(tab);
+      await tab.goto(base, { waitUntil: 'networkidle' });
+      await tab.evaluate(() => document.fonts.ready);
+      await tab.evaluate(() => document.getElementById('books').scrollIntoView({ behavior: 'instant' }));
+      if (name !== 'no-js') {
+        await tab.waitForFunction(() => [...document.querySelectorAll('#books .reveal')].every(el => getComputedStyle(el).opacity === '1'), null, { timeout: 2500 });
+      }
+      extraContexts.push(shelfContext);
+      bookTabs.push(tab);
+    }
+    try {
+      await Promise.all(bookTabs.map((tab, t) => bookChecks(tab, name, animated, books.slice(t * chunk, (t + 1) * chunk))));
+    } finally {
+      await Promise.all(extraContexts.map(ctx => ctx.close()));
     }
     if (name !== 'no-js') {
       // Shelf easter eggs: dragging a leaning book upright never opens it and it eases back; the mug steams, the glasses flip, the bookend reveals a mouse after five nudges, the spider drops on its thread.
@@ -614,7 +625,12 @@ async function homeChecks(scenario) {
     assert.equal(await page.locator('#interests .hobby').count(), 8, 'Eight hobby objects in the scene');
     assert.equal(await page.locator('#interests article, #interests .entries').count(), 0, 'Hobbies are no longer a left-aligned list');
     await page.evaluate(() => document.getElementById('interests').scrollIntoView({ behavior: 'instant' }));
-    await page.waitForTimeout(900);
+    if (name !== 'no-js') {
+      await page.waitForFunction(expectShimmer =>
+        [...document.querySelectorAll('#interests .reveal')].every(el => getComputedStyle(el).opacity === '1') &&
+        (!expectShimmer || document.querySelector('.scene').classList.contains('shimmer')),
+      animated, { timeout: 2500 });
+    }
     await page.locator('#interests').screenshot({ path: join(evidence, `${name}-hobbies-scene.png`) });
     const sceneBox = await page.locator('.scene').boundingBox(), itemsBox = await page.locator('#interests .items').boundingBox();
     assert.ok(Math.abs((sceneBox.x - itemsBox.x) - (itemsBox.x + itemsBox.width - sceneBox.x - sceneBox.width)) < 2, `${name}: hobbies scene is centered`);
@@ -754,19 +770,20 @@ async function homeChecks(scenario) {
     await context.close();
 }
 async function intros() {
-  const cases = [
+  const timed = [
     ['desktop', { viewport: { width: 1440, height: 1000 } }, 'wheel'],
     ['tablet', { viewport: { width: 820, height: 1180 }, hasTouch: true }, 'key'],
     ['phone', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }, 'touch'],
     ['compact-auto', { viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true }, 'auto'],
+  ];
+  const untimed = [
     ['reduced', { viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' }, 'wheel'],
     ['no-js', { viewport: { width: 390, height: 844 }, javaScriptEnabled: false }, 'none'],
     ['site-js-blocked', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }, 'blocked'],
   ];
-  await runChecks(cases.map(args => () => introChecks(...args)), ci ? 2 : 1);
   // Masthead portrait with a slow site.js: the static image (already loaded) stays hidden until the swap, so it never
   // shows whole and then restarts its draw-in; the draw-in then runs from the start.
-  {
+  const slowSiteJs = async () => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     await context.addInitScript(skipIntro);
     const page = await context.newPage();
@@ -784,19 +801,23 @@ async function intros() {
     assert.ok(p !== null && p < 0.5, `Portrait draws in from the start after a slow site.js (--p ${p})`);
     await context.close();
     results.push({ portrait: 'slow site.js', status: 'passed', hiddenUntilSwap: true });
-  }
+  };
+  await Promise.all([
+    runChecks(timed.map(args => () => introChecks(...args)), 2),
+    runChecks([...untimed.map(args => () => introChecks(...args)), slowSiteJs], 4),
+  ]);
 }
-async function rails() {
-  for (const [label, options, pinned, animated] of [
+function railCases() {
+  return [
     ['desktop', { viewport: { width: 1440, height: 1000 } }, true, true],
     ['tablet', { viewport: { width: 820, height: 1180 }, hasTouch: true }, true, true],
     ['phone', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }, false, true],
     ['reduced-desktop', { viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' }, true, false],
-  ]) {
+  ].map(([label, options, pinned, animated]) => async () => {
     const railContext = await browser.newContext(options);
     await railChecks(railContext, label, pinned, animated);
     await railContext.close();
-  }
+  });
 }
 function eggCases() {
   return [
@@ -809,18 +830,20 @@ function eggCases() {
     await eggContext.close();
   });
 }
-async function widths() {
+function widthCases() {
   // A reduced-motion preference set after load still shows every section.
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-  await context.addInitScript(skipIntro);
-  const page = await context.newPage();
-  await page.goto(base, { waitUntil: 'networkidle' });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.equal(await page.locator('.reveal').evaluateAll(els => els.filter(el => !el.closest('[hidden]') && getComputedStyle(el).opacity !== '1').length), 0);
-  await context.close();
-  results.push({ preferenceChange: 'reduced motion reveals everything', status: 'passed' });
+  const prefCheck = async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    await context.addInitScript(skipIntro);
+    const page = await context.newPage();
+    await page.goto(base, { waitUntil: 'networkidle' });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await page.locator('.reveal').evaluateAll(els => els.filter(el => !el.closest('[hidden]') && getComputedStyle(el).opacity !== '1').length), 0);
+    await context.close();
+    results.push({ preferenceChange: 'reduced motion reveals everything', status: 'passed' });
+  };
   // Every width: no sideways overflow or clipped header links, the header group centered with the portrait left and the text right (phones: portrait above, centered), the bar fits, and Other interests lists the hobbies.
-  for (const width of [360, 390, 620, 768, 820, 1024, 1180, 1240, 1440, 1920]) {
+  const sweepChecks = [360, 390, 620, 768, 820, 1024, 1180, 1240, 1440, 1920].map(width => async () => {
     const mobile = width < 700;
     const sized = await browser.newContext({ viewport: { width, height: 900 }, isMobile: mobile, hasTouch: mobile });
     await sized.addInitScript(skipIntro);
@@ -836,7 +859,7 @@ async function widths() {
         aboutEntries: document.querySelectorAll('#about article').length };
     });
     await page.evaluate(() => scrollTo(0, 2000));
-    await page.waitForTimeout(450);
+    await page.waitForFunction(() => document.querySelector('.bar').classList.contains('on'), null, { timeout: 2000 });
     const barFits = await page.evaluate(() => { const bar = document.querySelector('.bar'); return [...bar.children].every(el => getComputedStyle(el).display === 'none' || el.getBoundingClientRect().right <= innerWidth + 1); });
     assert.ok(r.wide <= 0 && r.outside === 0 && r.jumpScrolls, `${width}px: no sideways overflow or clipped text (${JSON.stringify(r)})`);
     assert.ok(r.mark >= 80 && r.centered < 2 && r.right, `${width}px: header group is centered, portrait left (phones: above) and text right (${JSON.stringify(r)})`);
@@ -846,11 +869,12 @@ async function widths() {
     await page.evaluate(() => scrollTo(0, 0));
     await capture(page, `width-${width}-top.png`);
     await page.locator('#interests').scrollIntoViewIfNeeded();
-    await page.waitForTimeout(900);
+    await page.waitForFunction(() => [...document.querySelectorAll('#interests .reveal')].every(el => getComputedStyle(el).opacity === '1'), null, { timeout: 2500 });
     await capture(page, `width-${width}-interests.png`);
     await sized.close();
     results.push({ width, status: 'passed', mark: r.mark });
-  }
+  });
+  return [prefCheck, ...sweepChecks];
 }
 async function runChecks(checks, workers) {
   async function worker() {
@@ -858,17 +882,17 @@ async function runChecks(checks, workers) {
   }
   await Promise.all(Array.from({ length: workers }, worker));
 }
+const workers = Math.max(1, Number(process.env.VERIFY_WORKERS) || (ci ? 6 : 4));
 try {
   // Keep the time-sensitive first visit separate from homepage and book tab startup.
   const checks = scenarios.map(scenario => () => homeChecks(scenario));
-  if (!ci && !linksOnly) checks.push(intros);
-  if (!linksOnly) checks.push(...eggCases(), rails, widths);
-  if (ci && !linksOnly) {
-    // The static no-JS page needs neither animation sampling nor a second book tab.
+  if (!linksOnly) {
+    checks.push(...eggCases(), ...railCases(), ...widthCases());
+    // The static no-JS page needs no animation sampling, so run it alongside the intro pass.
     const staticPage = checks.splice(scenarios.findIndex(({ name }) => name === 'no-js'), 1)[0];
-    await Promise.all([staticPage(), intros().then(() => runChecks(checks, 6))]);
+    await Promise.all([staticPage(), intros().then(() => runChecks(checks, workers))]);
   } else {
-    await runChecks(checks, ci ? 6 : 1);
+    await runChecks(checks, workers);
   }
   await writeFile(join(evidence, 'results.json'), JSON.stringify(results, null, 2));
   console.log(JSON.stringify(results, null, 2));
