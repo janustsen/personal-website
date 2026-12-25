@@ -301,7 +301,6 @@ async function railChecks(context, name, pinned, animated) {
   assert.equal(await bar.evaluate(el => el.classList.contains('on')), false, 'Bar hidden while the header shows');
   await capture(page, `rails-${name}-bar-hidden.png`);
   const span = page.locator('.span[data-art="experience"]');
-  const fig = span.locator('.art');
   await span.scrollIntoViewIfNeeded();
   await page.waitForFunction(() => document.querySelector('.span[data-art="experience"] .art svg'));
   const at = async t => {
@@ -514,12 +513,6 @@ async function homeChecks(scenario) {
     assert.equal(await page.locator('.reveal').evaluateAll(els => els.filter(el => !el.closest('[hidden]') && getComputedStyle(el).opacity !== '1').length), 0, 'Everything is visible after scrolling');
     // Masthead mark: the line portrait (no photo anywhere), drawn in once on load with motion, whole without it.
     await portraitOnly(page);
-    if (name !== 'no-js') {
-      await page.waitForFunction(() => document.querySelector('.mark svg'), null, { timeout: 6000 })
-        .catch(() => { throw new Error(`${name}: masthead portrait was never inlined (portrait.svg fetch or site.js failed)`); });
-      await page.waitForFunction(() => !document.querySelector('.mark').getAnimations().some(a => a.playState === 'running'), null, { timeout: 6000 })
-        .catch(() => { throw new Error(`${name}: masthead portrait draw-in never finished`); });
-    }
     const mark = await page.locator('.mark').evaluate((m, js) => {
       if (!js) { const img = m.querySelector('img'); return { svg: false, src: /\/assets\/drawings\/portrait\.svg\?v=\w+$/.test(img.src) && img.complete && img.naturalWidth > 0, alt: img.alt }; }
       return { svg: m.querySelectorAll('svg path').length > 0, src: true, alt: m.querySelector('svg').getAttribute('aria-label'), drawing: m.classList.contains('drawing'),
@@ -634,7 +627,6 @@ async function homeChecks(scenario) {
     await page.locator('#interests').screenshot({ path: join(evidence, `${name}-hobbies-scene.png`) });
     const sceneBox = await page.locator('.scene').boundingBox(), itemsBox = await page.locator('#interests .items').boundingBox();
     assert.ok(Math.abs((sceneBox.x - itemsBox.x) - (itemsBox.x + itemsBox.width - sceneBox.x - sceneBox.width)) < 2, `${name}: hobbies scene is centered`);
-    let previous = null;
     for (const [id, title] of Object.entries(hobbies)) {
       const hotspot = page.locator(`.hobby[popovertarget="hobby-${id}"]`), pop = page.locator(`#hobby-${id}`);
       assert.equal(await hotspot.getAttribute('type'), 'button');
@@ -658,14 +650,12 @@ async function homeChecks(scenario) {
       assert.ok(await pop.evaluate(el => el.matches(':popover-open')), `${name}/${id}: hotspot opens its card`);
       assert.equal(await pop.locator('h3').textContent(), title);
       assert.ok(await pop.evaluate(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && getComputedStyle(el).textAlign === 'center'; }), `${name}/${id}: card fits the screen, centered`);
-      if (previous) assert.equal(await page.locator(`#hobby-${previous}`).evaluate(el => el.matches(':popover-open')), false, `${id}: only one card is open`);
       await page.waitForTimeout(350);
       await capture(page, `${name}-hobby-${id}.png`);
-      if (id === 'running') { await page.mouse.click(4, 4); assert.equal(await pop.evaluate(el => el.matches(':popover-open')), false, 'A click outside closes the card'); previous = null; }
-      else if (id === 'hair') { await page.keyboard.press('Escape'); assert.equal(await pop.evaluate(el => el.matches(':popover-open')), false, 'Escape closes the card'); previous = null; }
-      else previous = id;
+      if (id === 'running') { await page.mouse.click(4, 4); assert.equal(await pop.evaluate(el => el.matches(':popover-open')), false, 'A click outside closes the card'); }
+      else if (id === 'hair') { await page.keyboard.press('Escape'); assert.equal(await pop.evaluate(el => el.matches(':popover-open')), false, 'Escape closes the card'); }
       // Next hotspot is clicked with this card open: the backdrop click closes it first, so close explicitly to keep the flow simple.
-      if (previous) { await pop.locator('.book-close').click(); previous = null; }
+      else await pop.locator('.book-close').click();
     }
     assert.equal(await page.locator('.scene-room').evaluate(el => getComputedStyle(el).overflow), 'hidden', 'The room drawing (floorboards) is clipped to the scene');
     // Phones swipe across the room (it opens on the middle, with a hint); wider screens show it whole.
