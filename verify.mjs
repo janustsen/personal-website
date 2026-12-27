@@ -12,7 +12,6 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH 
 async function capture(page, file, options) {
   if (!ci) await page.screenshot({ path: join(evidence, file), ...options });
 }
-const heldBack = ['B1'];
 const results = [];
 // The first-visit intro plays once per tab session; the page checks below start from the settled page.
 const skipIntro = () => { try { sessionStorage.setItem('intro', '1'); } catch {} };
@@ -467,6 +466,11 @@ async function homeChecks(scenario) {
     watchErrors(page);
     assert.equal((await page.goto(base, { waitUntil: 'networkidle' })).status(), 200);
     await page.evaluate(() => document.fonts.ready);
+    // Check unpublished content in the quick PR job as well as the full browser run.
+    const heldBack = await page.locator('[data-draft], #book-friend, [popovertarget="book-friend"]').count();
+    assert.equal(heldBack, 0,
+      'Unpublished entries and their notes must stay out of the page source');
+    assert.equal(await page.locator('.book-pop').count(), 28, 'Each published book has one note');
     if (linksOnly) {
       await resumeCheck(page);
       await redirectChecks(page);
@@ -492,9 +496,6 @@ async function homeChecks(scenario) {
     assert.ok(await noOverflow(page), `${name}: no horizontal overflow at load`);
     await capture(page, `${name}-home-top.png`);
 
-    // Held-back personal entries stay hidden; nothing on the page carries a draft tag.
-    assert.deepEqual(await page.locator('[data-draft]').evaluateAll(els => els.map(el => el.dataset.draft)), heldBack);
-    for (const id of heldBack) assert.equal(await page.locator(`[data-draft="${id}"]`).isVisible(), false, `${id} is held back`);
     assert.equal(await page.locator('main *').evaluateAll(els => els.filter(el => /Draft|for approval/i.test(getComputedStyle(el, '::before').content)).length), 0, 'No draft tags shown');
 
     // Scroll reveal: below-the-fold content waits for the viewport only when motion is welcome.
@@ -549,7 +550,7 @@ async function homeChecks(scenario) {
     await page.keyboard.press('Tab');
     assert.ok(await page.evaluate(() => ['A', 'SUMMARY'].includes(document.activeElement.tagName)));
 
-    // Books: spines on a drawn shelf (the held-back one hidden); a spine opens a native popover with a line-drawn cover and its note.
+    // Books: spines on a drawn shelf; a spine opens a native popover with a line-drawn cover and its note.
     assert.equal(await page.locator('.spine:visible').count(), 28, 'Eight read books and the 20 suggested reads are on the shelf');
     assert.equal(await page.locator('#books img, #books .art').count(), 0, 'Books has no side drawing');
     await page.evaluate(() => document.getElementById('books').scrollIntoView({ behavior: 'instant' }));
@@ -756,7 +757,7 @@ async function homeChecks(scenario) {
 
     await redirectChecks(page);
     assert.deepEqual(errors, []);
-    results.push({ scenario: name, status: 'passed', reveal: animated ? 'on scroll' : 'static', heldBack: heldBack.length, overflow: false, errors });
+    results.push({ scenario: name, status: 'passed', reveal: animated ? 'on scroll' : 'static', heldBack, overflow: false, errors });
     await context.close();
 }
 async function intros() {
